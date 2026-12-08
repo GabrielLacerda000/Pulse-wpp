@@ -47,6 +47,12 @@ export function runWhatsAppProviderContract(
 			expect(await harness.provider.getQrCode()).toBeNull();
 		});
 
+		it("has no persisted session before pairing", async () => {
+			await harness.reachQrRequired();
+
+			expect(await harness.provider.hasPersistedSession()).toBe(false);
+		});
+
 		it("returns null from getQrCode when no QR is pending", async () => {
 			expect(await harness.provider.getQrCode()).toBeNull();
 		});

@@ -28,6 +28,8 @@ export type Config = {
 	webhook: {
 		url: string;
 		secret: string;
+		/** SQLite file holding the events Pulse has not accepted yet. */
+		outboxPath: string;
 	};
 };
 
@@ -108,6 +110,9 @@ function requireHttpUrl(
 	return value;
 }
 
+// Outside the session directory, which a logout renames away.
+const DEFAULT_OUTBOX_PATH = "./data/webhook-outbox.sqlite";
+
 /**
  * PULSE_WPP_API_KEY is the canonical name. PULSE_API_KEY is accepted as an
  * alias per PRD §18/§28/§36; when both are set the canonical name wins.
@@ -133,6 +138,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 	const webhookUrl = requireHttpUrl(env, "PULSE_WEBHOOK_URL", problems);
 	const webhookSecret = requireString(env, "PULSE_WEBHOOK_SECRET", problems);
 
+	const outboxPath =
+		env.PULSE_WEBHOOK_OUTBOX_PATH?.trim() || DEFAULT_OUTBOX_PATH;
+
 	if (problems.length > 0) {
 		throw new ConfigValidationError(problems);
 	}
@@ -142,6 +150,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		whatsapp: { provider, sessionPath },
 		auth: { apiKey },
 		log: { level },
-		webhook: { url: webhookUrl, secret: webhookSecret },
+		webhook: { url: webhookUrl, secret: webhookSecret, outboxPath },
 	};
 }

@@ -45,3 +45,5 @@ package-lock.json
 **/*.bun
 
 v1.md
+# webhook outbox (holds message content)
+/data/

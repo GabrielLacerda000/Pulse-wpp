@@ -1,15 +1,7 @@
-import { Elysia } from "elysia";
 import { loadConfig } from "./config/env";
-import { createAuthPlugin } from "./http/auth";
-import { createErrorHandlerPlugin } from "./http/errorHandler";
-import { healthPlugin } from "./http/health";
-import { createMessagesPlugin } from "./http/messages";
-import { createWhatsAppPlugin } from "./http/whatsapp";
+import { createGateway } from "./gateway";
 import { logger } from "./logger";
 import { WhatsAppProviderFactory } from "./whatsapp/providers/WhatsAppProviderFactory";
-import { WhatsAppConnectionService } from "./whatsapp/services/WhatsAppConnectionService";
-import { WhatsAppMessageReportService } from "./whatsapp/services/WhatsAppMessageReportService";
-import { WhatsAppMessageService } from "./whatsapp/services/WhatsAppMessageService";
 
 const config = loadConfig();
 
@@ -18,27 +10,9 @@ const whatsappProvider = WhatsAppProviderFactory.create(
 	config.whatsapp.sessionPath,
 	logger,
 );
-const whatsappConnectionService = new WhatsAppConnectionService(
-	whatsappProvider,
-	logger,
-);
-const whatsappMessageService = new WhatsAppMessageService(
-	whatsappProvider,
-	logger,
-);
-new WhatsAppMessageReportService(
-	whatsappProvider,
-	config.webhook,
-	logger,
-).start();
-
-const app = new Elysia()
-	.use(createErrorHandlerPlugin(logger))
-	.use(createAuthPlugin(config, logger))
-	.use(healthPlugin)
-	.use(createWhatsAppPlugin(whatsappConnectionService, logger))
-	.use(createMessagesPlugin(whatsappMessageService))
-	.listen(config.server.port);
+const gateway = createGateway(config, whatsappProvider, logger);
+const app = gateway.app.listen(config.server.port);
+void gateway.connectPersistedSession();
 
 logger.info({
 	event: "SERVICE_STARTED",

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createLogger } from "../../logger";
+import { WebhookOutbox } from "../outbox/WebhookOutbox";
 import { FakeProvider } from "../providers/FakeProvider";
 import { WhatsAppMessageReportService } from "./WhatsAppMessageReportService";
 
@@ -39,12 +40,18 @@ describe("WhatsAppMessageReportService", () => {
 	let responseStatus: number;
 	let logLines: string[];
 
+	let service: WhatsAppMessageReportService;
+	let outbox: WebhookOutbox;
+
 	function start(url: string) {
-		new WhatsAppMessageReportService(
+		outbox = new WebhookOutbox(":memory:");
+		service = new WhatsAppMessageReportService(
 			provider,
+			outbox,
 			{ url, secret: SECRET },
 			createLogger({ write: (line) => logLines.push(line) }),
-		).start();
+		);
+		service.start();
 	}
 
 	beforeEach(() => {
@@ -68,7 +75,8 @@ describe("WhatsAppMessageReportService", () => {
 		});
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		await service.stop();
 		server.stop(true);
 	});
 
@@ -139,6 +147,18 @@ describe("WhatsAppMessageReportService", () => {
 			expect(requests).toHaveLength(1);
 		},
 	);
+
+	it("still delivers a message the outbox cannot store", async () => {
+		start(server.url.href);
+		// A closed database stands in for a full disk or a locked file.
+		outbox.close();
+
+		provider.simulateIncomingMessage({ phone: PHONE, text: "top secret" });
+		await waitFor(() => requests.length === 1);
+
+		expect(logLines.join("")).toContain("OUTBOX_ERROR");
+		expect(logLines.join("")).not.toContain("top secret");
+	});
 
 	it("logs an unreachable webhook as a failed delivery", async () => {
 		const url = server.url.href;

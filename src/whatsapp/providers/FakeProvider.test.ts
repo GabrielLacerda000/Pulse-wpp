@@ -60,6 +60,20 @@ describe("FakeProvider", () => {
 		expect(await provider.getQrCode()).toBeNull();
 	});
 
+	it("keeps the session across a disconnect, until a logout", async () => {
+		const provider = new FakeProvider();
+		await provider.connect();
+		provider.simulateQrScanned();
+		await provider.disconnect();
+		expect(await provider.hasPersistedSession()).toBe(true);
+
+		await provider.connect();
+		expect((await provider.getStatus()).status).toBe("connected");
+
+		provider.simulateLogout();
+		expect(await provider.hasPersistedSession()).toBe(false);
+	});
+
 	it("fails to send a message when not connected", async () => {
 		const provider = new FakeProvider();
 

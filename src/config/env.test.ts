@@ -29,8 +29,15 @@ describe("loadConfig", () => {
 			webhook: {
 				url: "https://pulse.test/webhooks/whatsapp",
 				secret: "test-webhook-secret",
+				outboxPath: "./data/webhook-outbox.sqlite",
 			},
 		});
+	});
+
+	it("reads the outbox path from PULSE_WEBHOOK_OUTBOX_PATH", () => {
+		const env = validEnv({ PULSE_WEBHOOK_OUTBOX_PATH: "/var/outbox.sqlite" });
+
+		expect(loadConfig(env).webhook.outboxPath).toBe("/var/outbox.sqlite");
 	});
 
 	it("accepts PULSE_API_KEY as an alias for PULSE_WPP_API_KEY", () => {

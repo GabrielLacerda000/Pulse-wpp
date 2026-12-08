@@ -16,6 +16,9 @@ class ThrowingProvider implements WhatsAppProvider {
 	async connect(): Promise<void> {
 		throw new Error("socket setup failed");
 	}
+	async hasPersistedSession(): Promise<boolean> {
+		return false;
+	}
 	async disconnect(): Promise<void> {
 		throw new Error("socket teardown failed");
 	}
@@ -40,7 +43,11 @@ function testConfig(): Config {
 		whatsapp: { provider: "fake", sessionPath: "./sessions" },
 		auth: { apiKey: API_KEY },
 		log: { level: "info" },
-		webhook: { url: "http://localhost/webhook", secret: "test" },
+		webhook: {
+			url: "http://localhost/webhook",
+			secret: "test",
+			outboxPath: ":memory:",
+		},
 	};
 }
 

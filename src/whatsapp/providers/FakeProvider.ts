@@ -15,17 +15,31 @@ const FAKE_PHONE = "5582999999999";
  * higher layers. `connect()` mirrors what a real provider does when it needs
  * fresh auth: it goes straight to `qr_required`. Reaching `connected`
  * requires `simulateQrScanned()`, standing in for the scan event a real
- * provider would receive from WhatsApp.
+ * provider would receive from WhatsApp. Once paired (or when built with
+ * `persistedSession`), connect() goes straight to `connected`.
  */
 export class FakeProvider implements WhatsAppProvider {
 	private status: WhatsAppStatus = "disconnected";
 	private qrCode: string | null = null;
 	private readonly messageListeners: WhatsAppMessageListener[] = [];
+	private paired: boolean;
+
+	constructor({ persistedSession = false } = {}) {
+		this.paired = persistedSession;
+	}
+
+	async hasPersistedSession(): Promise<boolean> {
+		return this.paired;
+	}
 
 	async connect(): Promise<void> {
 		this.status = "connecting";
 		this.qrCode = null;
 		await Promise.resolve();
+		if (this.paired) {
+			this.status = "connected";
+			return;
+		}
 		this.qrCode = `fake-qr-${Date.now()}`;
 		this.status = "qr_required";
 	}
@@ -102,6 +116,7 @@ export class FakeProvider implements WhatsAppProvider {
 		}
 		this.status = "connected";
 		this.qrCode = null;
+		this.paired = true;
 	}
 
 	/**
@@ -111,5 +126,6 @@ export class FakeProvider implements WhatsAppProvider {
 	simulateLogout(): void {
 		this.status = "logged_out";
 		this.qrCode = null;
+		this.paired = false;
 	}
 }
