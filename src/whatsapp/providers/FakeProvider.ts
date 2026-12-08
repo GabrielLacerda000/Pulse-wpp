@@ -1,5 +1,7 @@
 import type {
 	SendMessageResult,
+	WhatsAppMessage,
+	WhatsAppMessageListener,
 	WhatsAppProvider,
 	WhatsAppStatus,
 	WhatsAppStatusInfo,
@@ -18,6 +20,7 @@ const FAKE_PHONE = "5582999999999";
 export class FakeProvider implements WhatsAppProvider {
 	private status: WhatsAppStatus = "disconnected";
 	private qrCode: string | null = null;
+	private readonly messageListeners: WhatsAppMessageListener[] = [];
 
 	async connect(): Promise<void> {
 		this.status = "connecting";
@@ -43,14 +46,54 @@ export class FakeProvider implements WhatsAppProvider {
 		return this.qrCode;
 	}
 
+	onMessage(listener: WhatsAppMessageListener): void {
+		this.messageListeners.push(listener);
+	}
+
 	async sendMessage(
-		_phone: string,
-		_message: string,
+		phone: string,
+		message: string,
 	): Promise<SendMessageResult> {
 		if (this.status !== "connected") {
 			return { success: false, error: "WhatsApp is not connected." };
 		}
-		return { success: true, messageId: `fake-message-${Date.now()}` };
+		const messageId = `fake-message-${crypto.randomUUID()}`;
+		this.emitMessage({
+			messageId,
+			phone,
+			direction: "outbound",
+			origin: "gatewayApi",
+			type: "text",
+			text: message,
+		});
+		return { success: true, messageId };
+	}
+
+	/** Stands in for a message a contact sends to the connected number. */
+	simulateIncomingMessage({
+		phone,
+		text = null,
+		type = "text",
+	}: {
+		phone: string;
+		text?: string | null;
+		type?: WhatsAppMessage["type"];
+	}): void {
+		this.emitMessage({
+			messageId: `fake-message-${crypto.randomUUID()}`,
+			phone,
+			direction: "inbound",
+			origin: "phone",
+			type,
+			text,
+		});
+	}
+
+	private emitMessage(message: Omit<WhatsAppMessage, "timestamp">): void {
+		const timestamp = new Date().toISOString();
+		for (const listener of this.messageListeners) {
+			listener({ ...message, timestamp });
+		}
 	}
 
 	simulateQrScanned(): void {

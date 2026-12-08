@@ -28,6 +28,8 @@ class ThrowingProvider implements WhatsAppProvider {
 	async sendMessage(): Promise<SendMessageResult> {
 		return { success: false, error: "unused" };
 	}
+
+	onMessage(): void {}
 }
 
 const API_KEY = "secret-key";
@@ -38,6 +40,7 @@ function testConfig(): Config {
 		whatsapp: { provider: "fake", sessionPath: "./sessions" },
 		auth: { apiKey: API_KEY },
 		log: { level: "info" },
+		webhook: { url: "http://localhost/webhook", secret: "test" },
 	};
 }
 

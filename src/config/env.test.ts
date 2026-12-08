@@ -11,6 +11,8 @@ function validEnv(
 		WHATSAPP_SESSION_PATH: "./sessions",
 		PULSE_WPP_API_KEY: "test-api-key",
 		LOG_LEVEL: "info",
+		PULSE_WEBHOOK_URL: "https://pulse.test/webhooks/whatsapp",
+		PULSE_WEBHOOK_SECRET: "test-webhook-secret",
 		...overrides,
 	} as NodeJS.ProcessEnv;
 }
@@ -24,6 +26,10 @@ describe("loadConfig", () => {
 			whatsapp: { provider: "baileys", sessionPath: "./sessions" },
 			auth: { apiKey: "test-api-key" },
 			log: { level: "info" },
+			webhook: {
+				url: "https://pulse.test/webhooks/whatsapp",
+				secret: "test-webhook-secret",
+			},
 		});
 	});
 
@@ -66,8 +72,19 @@ describe("loadConfig", () => {
 			expect(message).toContain("WHATSAPP_SESSION_PATH");
 			expect(message).toContain("PULSE_WPP_API_KEY");
 			expect(message).toContain("LOG_LEVEL");
+			expect(message).toContain("PULSE_WEBHOOK_URL");
+			expect(message).toContain("PULSE_WEBHOOK_SECRET");
 		}
 	});
+
+	it.each(["not-a-url", "ftp://pulse.test/webhooks"])(
+		"rejects %s as PULSE_WEBHOOK_URL",
+		(url) => {
+			const env = validEnv({ PULSE_WEBHOOK_URL: url });
+
+			expect(() => loadConfig(env)).toThrow("PULSE_WEBHOOK_URL");
+		},
+	);
 
 	it("rejects an invalid APP_PORT", () => {
 		const env = validEnv({ APP_PORT: "not-a-number" });

@@ -1,11 +1,11 @@
 # Pulse WPP
 
-Gateway HTTP de WhatsApp para o **Pulse** (CRM em Laravel + Vue + Inertia). Um serviço independente, em Bun + Elysia + TypeScript, que cuida só da comunicação: conectar uma conta via QR Code, manter a sessão, enviar mensagens e reportar o resultado. A lógica comercial (leads, campanhas, fila) fica no Pulse.
+Gateway HTTP de WhatsApp para o **Pulse** (CRM em Laravel + Vue + Inertia). Um serviço independente, em Bun + Elysia + TypeScript, que cuida só da comunicação: conectar uma conta via QR Code, manter a sessão, enviar mensagens, reportar o resultado e avisar o Pulse das mensagens diretas por webhook. A lógica comercial (leads, campanhas, fila) fica no Pulse.
 
 ![Bun](https://img.shields.io/badge/runtime-Bun-black?logo=bun)
 ![Elysia](https://img.shields.io/badge/http-Elysia-6c47ff)
 ![TypeScript](https://img.shields.io/badge/lang-TypeScript-3178c6?logo=typescript&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-80%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-112%20passing-brightgreen)
 
 ## O problema
 
@@ -30,7 +30,7 @@ flowchart LR
     subgraph WPP["Pulse WPP (Bun + Elysia)"]
         direction TB
         HTTP["Camada HTTP<br/>plugins Elysia:<br/>auth · errorHandler · health<br/>whatsapp · messages"]
-        SVC["Serviços<br/>ConnectionService<br/>MessageService"]
+        SVC["Serviços<br/>ConnectionService<br/>MessageService<br/>MessageReportService"]
         IFACE{{"interface WhatsAppProvider"}}
         FAKE["FakeProvider<br/>(testes / stub)"]
         BAI["BaileysProvider"]
@@ -43,6 +43,7 @@ flowchart LR
     end
 
     BAI -- "WebSocket (Baileys)" --> WA[("WhatsApp")]
+    SVC -- "webhook assinado (HMAC)" --> Pulse
     BAI <--> SESS[("sessions/<br/>auth state em disco")]
 ```
 
@@ -83,7 +84,7 @@ src/
     ├── errors.ts         # erros de domínio
     ├── phone.ts          # checagem de formato do telefone
     ├── providers/        # WhatsAppProvider (interface), Baileys, Fake, Factory, contract tests
-    └── services/         # ConnectionService, MessageService
+    └── services/         # ConnectionService, MessageService, MessageReportService
 ```
 
 ## Decisões técnicas
@@ -112,7 +113,7 @@ Pré-requisito: [Bun](https://bun.sh).
 
 ```bash
 bun install
-cp .env.example .env     # preencha PULSE_WPP_API_KEY
+cp .env.example .env     # preencha PULSE_WPP_API_KEY e PULSE_WEBHOOK_*
 bun run dev              # http://localhost:3000
 ```
 
@@ -123,6 +124,8 @@ bun run dev              # http://localhost:3000
 | `WHATSAPP_SESSION_PATH` | Onde a sessão fica salva (`./sessions`) |
 | `PULSE_WPP_API_KEY` | Chave da API (alias: `PULSE_API_KEY`) |
 | `LOG_LEVEL` | `fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent` |
+| `PULSE_WEBHOOK_URL` | URL (http/https) que recebe cada mensagem direta |
+| `PULSE_WEBHOOK_SECRET` | Segredo da assinatura HMAC do webhook |
 
 ### Conectando um número real
 
@@ -159,7 +162,7 @@ Referência completa para quem consome: [`docs/pulse-integration.md`](docs/pulse
 ## Testes
 
 ```bash
-bun test            # 80 testes, 14 arquivos
+bun test
 bun run typecheck   # tsc --noEmit
 bun run lint        # biome check
 ```

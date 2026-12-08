@@ -3,22 +3,46 @@ import makeWASocket, {
 	type ConnectionState,
 	DisconnectReason,
 	fetchLatestBaileysVersion,
+	generateMessageIDV2,
+	normalizeMessageContent,
 	useMultiFileAuthState,
+	type WAMessage,
 	type WASocket,
 } from "@whiskeysockets/baileys";
 import type { Logger } from "pino";
 import type {
 	SendMessageResult,
+	WhatsAppMessage,
+	WhatsAppMessageListener,
 	WhatsAppProvider,
 	WhatsAppStatus,
 	WhatsAppStatusInfo,
 } from "./WhatsAppProvider";
 
-function extractPhoneNumber(jid: string | undefined): string | undefined {
+/** The attributes of a raw message stanza that LID resolution reads. */
+type MessageStanza = {
+	attrs: {
+		from?: string;
+		recipient?: string;
+		sender_pn?: string;
+		peer_recipient_pn?: string;
+	};
+};
+
+/** "5582…:12@s.whatsapp.net" → "5582…": a phone number, or a LID's user. */
+function extractJidUser(jid: string | undefined): string | undefined {
 	if (!jid) {
 		return undefined;
 	}
 	return jid.split(/[:@]/)[0];
+}
+
+function isLidJid(jid: string): boolean {
+	return jid.endsWith("@lid");
+}
+
+function isDirectChatJid(jid: string): boolean {
+	return jid.endsWith("@s.whatsapp.net") || isLidJid(jid);
 }
 
 function toJid(phone: string): string {
@@ -51,6 +75,50 @@ function getDisconnectStatusCode(error: unknown): number | undefined {
 	return undefined;
 }
 
+type MessageContent = Pick<WhatsAppMessage, "type" | "text">;
+
+/** Payloads that act on other messages or on the session itself. */
+const NON_MESSAGE_KEYS = new Set([
+	"protocolMessage",
+	"reactionMessage",
+	"encReactionMessage",
+	"pollUpdateMessage",
+	"keepInChatMessage",
+	"pinInChatMessage",
+	"senderKeyDistributionMessage",
+	"messageContextInfo",
+]);
+
+function readContent(
+	message: WAMessage["message"],
+): MessageContent | undefined {
+	const content = normalizeMessageContent(message);
+	if (!content) {
+		return undefined;
+	}
+	const text = content.conversation || content.extendedTextMessage?.text;
+	if (text) {
+		return { type: "text", text };
+	}
+	if (content.audioMessage) {
+		return { type: "audio", text: null };
+	}
+	if (content.imageMessage) {
+		return { type: "image", text: content.imageMessage.caption || null };
+	}
+	if (Object.keys(content).every((key) => NON_MESSAGE_KEYS.has(key))) {
+		return undefined;
+	}
+	const caption =
+		content.videoMessage?.caption || content.documentMessage?.caption;
+	return { type: "other", text: caption || null };
+}
+
+function toIsoTimestamp(timestamp: WAMessage["messageTimestamp"]): string {
+	// Baileys hands over a number or a protobuf Long; both coerce to seconds.
+	return new Date(Number(timestamp) * 1000).toISOString();
+}
+
 /**
  * Real WhatsApp connection via Baileys (PRD RF02-RF06). Baileys-specific
  * types and APIs must stay inside this module (GUIDELINES §5) — every other
@@ -64,6 +132,11 @@ export class BaileysProvider implements WhatsAppProvider {
 	private disconnecting = false;
 	private credsSaveQueue: Promise<void> = Promise.resolve();
 	private sessionClearQueue: Promise<void> = Promise.resolve();
+	private readonly messageListeners: WhatsAppMessageListener[] = [];
+	/** Ids sent with sendMessage() whose echo has not come back yet. */
+	private readonly pendingApiMessageIds = new Set<string>();
+	/** LID user part to phone number, learned from what WhatsApp sends. */
+	private readonly phonesByLid = new Map<string, string>();
 
 	constructor(
 		private readonly sessionPath: string,
@@ -113,6 +186,22 @@ export class BaileysProvider implements WhatsAppProvider {
 			socket.ev.on("connection.update", (update) =>
 				this.handleConnectionUpdate(update),
 			);
+			// Baileys 6.17.16 drops the phone number when it decodes a LID chat
+			// (see BaileysProvider.lid.test.ts), so it is read off the raw
+			// stanza, which arrives before the decrypted message does.
+			socket.ws.on("CB:message", (node: MessageStanza) =>
+				this.learnPhoneFromStanza(node),
+			);
+			socket.ev.on("chats.phoneNumberShare", ({ lid, jid }) =>
+				this.learnPhone(lid, jid),
+			);
+			// "notify" is live traffic; "append" carries our own API sends and
+			// whatever arrived while offline. Both are reported.
+			socket.ev.on("messages.upsert", ({ messages }) => {
+				for (const message of messages) {
+					this.handleMessage(message);
+				}
+			});
 		} catch (error) {
 			this.status = "disconnected";
 			this.logger.error({ event: "PROVIDER_ERROR", error });
@@ -148,6 +237,10 @@ export class BaileysProvider implements WhatsAppProvider {
 		return this.qrCode;
 	}
 
+	onMessage(listener: WhatsAppMessageListener): void {
+		this.messageListeners.push(listener);
+	}
+
 	async sendMessage(
 		phone: string,
 		message: string,
@@ -155,6 +248,10 @@ export class BaileysProvider implements WhatsAppProvider {
 		if (this.status !== "connected" || !this.socket) {
 			return { success: false, error: "WhatsApp is not connected." };
 		}
+
+		// Chosen before sending, so the echo on messages.upsert, which can
+		// arrive at any point after the send starts, is recognised as ours.
+		const messageId = generateMessageIDV2(this.socket.user?.id);
 
 		try {
 			// Baileys resolves sendMessage() as soon as the WhatsApp relay
@@ -186,16 +283,78 @@ export class BaileysProvider implements WhatsAppProvider {
 			// ambiguity). Rebuilding the JID from the raw input instead would
 			// target a nonexistent device: Baileys still accepts the send and
 			// returns a messageId, but nothing is ever delivered.
-			const sent = await this.socket.sendMessage(match?.jid ?? toJid(phone), {
-				text: message,
-			});
+			this.pendingApiMessageIds.add(messageId);
+			const sent = await this.socket.sendMessage(
+				match?.jid ?? toJid(phone),
+				{ text: message },
+				{ messageId },
+			);
 			if (!sent?.key.id) {
+				this.pendingApiMessageIds.delete(messageId);
 				return { success: false, error: "Failed to send message." };
 			}
 			return { success: true, messageId: sent.key.id };
 		} catch (error) {
+			this.pendingApiMessageIds.delete(messageId);
 			this.logger.error({ event: "MESSAGE_SEND_FAILED", phone, error });
 			return { success: false, error: "Failed to send message." };
+		}
+	}
+
+	/**
+	 * With `recipient` set the stanza is the user's own message, sent from
+	 * another device: `sender_pn` is then the user, not the contact.
+	 */
+	private learnPhoneFromStanza({ attrs }: MessageStanza): void {
+		if (attrs.recipient) {
+			this.learnPhone(attrs.recipient, attrs.peer_recipient_pn);
+		} else {
+			this.learnPhone(attrs.from, attrs.sender_pn);
+		}
+	}
+
+	private learnPhone(
+		lid: string | undefined,
+		phoneJid: string | undefined,
+	): void {
+		const lidUser = lid && isLidJid(lid) ? extractJidUser(lid) : undefined;
+		const phone = extractJidUser(phoneJid);
+		if (lidUser && phone) {
+			this.phonesByLid.set(lidUser, phone);
+		}
+	}
+
+	private handleMessage(message: WAMessage): void {
+		const { remoteJid, fromMe, id } = message.key;
+		// Only one-to-one chats: groups, status and newsletters use other
+		// JID domains.
+		if (!id || !remoteJid || !isDirectChatJid(remoteJid)) {
+			return;
+		}
+		const content = readContent(message.message);
+		if (!content) {
+			return;
+		}
+		const user = extractJidUser(remoteJid);
+		const phone = isLidJid(remoteJid) ? this.phonesByLid.get(user ?? "") : user;
+		if (!phone) {
+			this.logger.warn({ event: "MESSAGE_PHONE_UNRESOLVED", messageId: id });
+			return;
+		}
+
+		const origin = this.pendingApiMessageIds.delete(id)
+			? "gatewayApi"
+			: "phone";
+		const reported: WhatsAppMessage = {
+			messageId: id,
+			phone,
+			direction: fromMe ? "outbound" : "inbound",
+			origin,
+			...content,
+			timestamp: toIsoTimestamp(message.messageTimestamp),
+		};
+		for (const listener of this.messageListeners) {
+			listener(reported);
 		}
 	}
 
@@ -208,7 +367,7 @@ export class BaileysProvider implements WhatsAppProvider {
 
 		if (update.connection === "open") {
 			this.qrCode = null;
-			this.phone = extractPhoneNumber(this.socket?.user?.id);
+			this.phone = extractJidUser(this.socket?.user?.id);
 			this.status = "connected";
 			this.logger.info({ event: "WHATSAPP_CONNECTED" });
 		}

@@ -26,6 +26,8 @@ WHATSAPP_PROVIDER=baileys-stub   # comece aqui — não precisa de WhatsApp real
 WHATSAPP_SESSION_PATH=./sessions
 PULSE_WPP_API_KEY=minha-chave-de-teste
 LOG_LEVEL=info
+PULSE_WEBHOOK_URL=http://localhost:8000/webhooks/whatsapp
+PULSE_WEBHOOK_SECRET=meu-segredo-de-teste
 ```
 
 ```bash
@@ -280,5 +282,5 @@ não simula queda de socket nem logout via HTTP. Passo a passo:
   simultaneamente na mesma pasta de sessão; se precisar, use
   `WHATSAPP_SESSION_PATH` diferentes em `.env` separados.
 - Depois de validar tudo manualmente, `bun test` roda a suíte automatizada
-  (80 testes) cobrindo os mesmos fluxos sem depender de WhatsApp real —
+  cobrindo os mesmos fluxos sem depender de WhatsApp real —
   útil pra checar regressão rápido sem repetir todo esse passo a passo.

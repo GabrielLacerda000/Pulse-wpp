@@ -11,5 +11,8 @@ runWhatsAppProviderContract("FakeProvider", () => {
 			await provider.connect();
 			provider.simulateQrScanned();
 		},
+		receiveTextMessage: async (phone, text) => {
+			provider.simulateIncomingMessage({ phone, text });
+		},
 	};
 });

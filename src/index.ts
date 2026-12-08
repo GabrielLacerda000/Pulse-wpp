@@ -8,6 +8,7 @@ import { createWhatsAppPlugin } from "./http/whatsapp";
 import { logger } from "./logger";
 import { WhatsAppProviderFactory } from "./whatsapp/providers/WhatsAppProviderFactory";
 import { WhatsAppConnectionService } from "./whatsapp/services/WhatsAppConnectionService";
+import { WhatsAppMessageReportService } from "./whatsapp/services/WhatsAppMessageReportService";
 import { WhatsAppMessageService } from "./whatsapp/services/WhatsAppMessageService";
 
 const config = loadConfig();
@@ -25,6 +26,11 @@ const whatsappMessageService = new WhatsAppMessageService(
 	whatsappProvider,
 	logger,
 );
+new WhatsAppMessageReportService(
+	whatsappProvider,
+	config.webhook,
+	logger,
+).start();
 
 const app = new Elysia()
 	.use(createErrorHandlerPlugin(logger))

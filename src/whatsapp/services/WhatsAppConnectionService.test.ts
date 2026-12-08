@@ -33,6 +33,8 @@ class StubProvider implements WhatsAppProvider {
 	async sendMessage(): Promise<SendMessageResult> {
 		return { success: true, messageId: "stub-message-id" };
 	}
+
+	onMessage(): void {}
 }
 
 function silentLogger() {

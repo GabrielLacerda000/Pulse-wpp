@@ -25,6 +25,10 @@ export type Config = {
 	log: {
 		level: LogLevel;
 	};
+	webhook: {
+		url: string;
+		secret: string;
+	};
 };
 
 export class ConfigValidationError extends Error {
@@ -88,6 +92,22 @@ function requireLogLevel(
 	return raw as LogLevel;
 }
 
+function requireHttpUrl(
+	env: NodeJS.ProcessEnv,
+	key: string,
+	problems: string[],
+): string {
+	const value = requireString(env, key, problems);
+	if (
+		value &&
+		!["http:", "https:"].includes(URL.parse(value)?.protocol ?? "")
+	) {
+		// The value is left out of the message: a URL can embed credentials.
+		problems.push(`${key} must be an http(s) URL`);
+	}
+	return value;
+}
+
 /**
  * PULSE_WPP_API_KEY is the canonical name. PULSE_API_KEY is accepted as an
  * alias per PRD §18/§28/§36; when both are set the canonical name wins.
@@ -110,6 +130,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 	const sessionPath = requireString(env, "WHATSAPP_SESSION_PATH", problems);
 	const apiKey = requireApiKey(env, problems);
 	const level = requireLogLevel(env, "LOG_LEVEL", problems);
+	const webhookUrl = requireHttpUrl(env, "PULSE_WEBHOOK_URL", problems);
+	const webhookSecret = requireString(env, "PULSE_WEBHOOK_SECRET", problems);
 
 	if (problems.length > 0) {
 		throw new ConfigValidationError(problems);
@@ -120,5 +142,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 		whatsapp: { provider, sessionPath },
 		auth: { apiKey },
 		log: { level },
+		webhook: { url: webhookUrl, secret: webhookSecret },
 	};
 }
