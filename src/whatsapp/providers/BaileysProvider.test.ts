@@ -115,6 +115,23 @@ describe("BaileysProvider", () => {
 		await rm(sessionPath, { recursive: true, force: true });
 	});
 
+	it.each([
+		['{"me":{"id":"5582999999999:1@s.whatsapp.net"}}', true],
+		['{"registered":false}', false],
+		["not json", false],
+	])("reads %s as a persisted session: %p", async (creds, expected) => {
+		await writeFile(join(sessionPath, "creds.json"), creds);
+		const provider = new BaileysProvider(sessionPath, silentLogger());
+
+		expect(await provider.hasPersistedSession()).toBe(expected);
+	});
+
+	it("has no persisted session without a creds file", async () => {
+		const provider = new BaileysProvider(sessionPath, silentLogger());
+
+		expect(await provider.hasPersistedSession()).toBe(false);
+	});
+
 	it("starts connecting and moves to qr_required when a QR is emitted", async () => {
 		const provider = new BaileysProvider(sessionPath, silentLogger());
 

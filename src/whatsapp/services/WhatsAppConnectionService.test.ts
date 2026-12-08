@@ -18,6 +18,10 @@ class StubProvider implements WhatsAppProvider {
 		this.connectCalls++;
 	}
 
+	async hasPersistedSession(): Promise<boolean> {
+		return false;
+	}
+
 	async disconnect(): Promise<void> {
 		this.disconnectCalls++;
 	}

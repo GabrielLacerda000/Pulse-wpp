@@ -221,6 +221,9 @@ demais são erros de estado/validação e não adianta repetir sem mudar algo.
   esse estado (via polling de status, ou via `WHATSAPP_AUTH_REQUIRED` ao
   tentar enviar) e sinalizar para o usuário reconectar — chamando
   `POST /whatsapp/connect` e mostrando o novo QR de `GET /whatsapp/qr`.
+- **Restart do `pulse-wpp`**: se houver uma sessão pareada em disco, ele
+  conecta sozinho no boot. Sem sessão, fica em `disconnected` e não gera QR até
+  o Pulse chamar `POST /whatsapp/connect`.
 - **Servidor do `pulse-wpp` não cai** por falha do WhatsApp — se uma request
   falhar com `PROVIDER_UNAVAILABLE`/`INTERNAL_ERROR`, o serviço continua no
   ar; vale a pena o Pulse ter um retry com backoff para esses dois casos.
@@ -287,13 +290,17 @@ abort_unless(hash_equals($expected, (string) $request->header('X-Pulse-Signature
 
 - Qualquer resposta `2xx` conta como entregue. Redirecionamentos não são
   seguidos e contam como falha. O timeout é de 10 segundos.
-- **Por enquanto há uma única tentativa**: se o Pulse estiver fora do ar ou
-  responder erro, o evento se perde (fica só o log `WEBHOOK_DELIVERY_FAILED`,
-  sem o conteúdo). Entrega durável com retentativas é o próximo ticket
-  (`pulse-wpp#9`).
-- Não há garantia de ordem; use `timestamp`.
-- Trate o recebimento como idempotente por `eventId` **e** `messageId`: o
-  WhatsApp pode reapresentar a mesma mensagem, que sai com `eventId` novo.
+- **Nada se perde com o Pulse fora do ar**: o evento é gravado em disco antes
+  do primeiro envio e só sai de lá quando o Pulse responde `2xx`. Cada falha
+  (log `WEBHOOK_DELIVERY_FAILED`, sem o conteúdo) é repetida com backoff
+  exponencial, de 1 segundo até o teto de 1 minuto, sem limite de tentativas.
+  Os pendentes sobrevivem a um restart do `pulse-wpp` e são reenviados no boot.
+- Os envios saem um de cada vez. Não há garantia de ordem; use `timestamp`. Um
+  evento atrasado pode chegar muito depois da mensagem original.
+- Trate o recebimento como idempotente por `eventId` **e** `messageId`: uma
+  retentativa repete o mesmo `eventId` (inclusive quando o Pulse aceitou mas a
+  resposta se perdeu), e o WhatsApp pode reapresentar a mesma mensagem, que sai
+  com `eventId` novo.
 
 ### O que não é reportado
 
@@ -320,6 +327,8 @@ PULSE_WPP_API_KEY=<mesma chave usada pelo Pulse no header Authorization>
 LOG_LEVEL=info
 PULSE_WEBHOOK_URL=<URL do Pulse que recebe as mensagens>
 PULSE_WEBHOOK_SECRET=<segredo compartilhado, usado na assinatura HMAC>
+# opcional: onde ficam os eventos ainda não entregues
+PULSE_WEBHOOK_OUTBOX_PATH=./data/webhook-outbox.sqlite
 ```
 
 Em produção, `WHATSAPP_PROVIDER` precisa ser `baileys` (os outros dois valores

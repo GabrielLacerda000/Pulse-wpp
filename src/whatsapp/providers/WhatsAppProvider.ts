@@ -40,6 +40,8 @@ export type WhatsAppMessageListener = (message: WhatsAppMessage) => void;
  */
 export interface WhatsAppProvider {
 	connect(): Promise<void>;
+	/** Whether connect() would resume an earlier pairing, with no QR scan. */
+	hasPersistedSession(): Promise<boolean>;
 	disconnect(): Promise<void>;
 	getStatus(): Promise<WhatsAppStatusInfo>;
 	getQrCode(): Promise<string | null>;

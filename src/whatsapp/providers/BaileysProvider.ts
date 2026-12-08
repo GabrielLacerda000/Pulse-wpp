@@ -1,4 +1,5 @@
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, readFile, rename, rm } from "node:fs/promises";
+import { join } from "node:path";
 import makeWASocket, {
 	type ConnectionState,
 	DisconnectReason,
@@ -206,6 +207,33 @@ export class BaileysProvider implements WhatsAppProvider {
 			this.status = "disconnected";
 			this.logger.error({ event: "PROVIDER_ERROR", error });
 			throw error;
+		}
+	}
+
+	/**
+	 * Baileys writes creds.json before the QR is scanned too, so the file alone
+	 * proves nothing: `me` is only filled in once pairing succeeds.
+	 */
+	async hasPersistedSession(): Promise<boolean> {
+		try {
+			const creds: unknown = JSON.parse(
+				await readFile(join(this.sessionPath, "creds.json"), "utf8"),
+			);
+			return (
+				typeof creds === "object" &&
+				creds !== null &&
+				"me" in creds &&
+				Boolean(creds.me)
+			);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+				// The error name only: a parse error can quote the credentials.
+				this.logger.error({
+					event: "PROVIDER_ERROR",
+					error: error instanceof Error ? error.name : String(error),
+				});
+			}
+			return false;
 		}
 	}
 

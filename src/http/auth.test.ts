@@ -11,7 +11,11 @@ function testConfig(): Config {
 		whatsapp: { provider: "baileys", sessionPath: "./sessions" },
 		auth: { apiKey: "secret-key" },
 		log: { level: "info" },
-		webhook: { url: "http://localhost/webhook", secret: "test" },
+		webhook: {
+			url: "http://localhost/webhook",
+			secret: "test",
+			outboxPath: ":memory:",
+		},
 	};
 }
 

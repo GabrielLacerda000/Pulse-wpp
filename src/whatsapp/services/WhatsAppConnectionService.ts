@@ -29,6 +29,16 @@ export class WhatsAppConnectionService {
 		return status;
 	}
 
+	/**
+	 * Resumes an earlier pairing, e.g. after a restart. With none there is
+	 * nothing to resume, and pairing waits for someone to ask for the QR.
+	 */
+	async connectPersistedSession(): Promise<void> {
+		if (await this.provider.hasPersistedSession()) {
+			await this.connect();
+		}
+	}
+
 	async disconnect(): Promise<WhatsAppStatusInfo> {
 		await this.provider.disconnect();
 		this.logger.info({ event: "WHATSAPP_DISCONNECTED" });
