@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { normalizeMessageContent } from "@whiskeysockets/baileys/lib/Utils/messages";
 import { createLogger } from "../../logger";
+import type { WhatsAppMessage } from "./WhatsAppProvider";
 
 type ConnectionUpdate = {
 	qr?: string;
@@ -13,6 +15,7 @@ type ConnectionUpdate = {
 let sentMessages: Array<{ jid: string; text: string }> = [];
 let fakeSocket: {
 	ev: { on: (event: string, handler: (payload: unknown) => void) => void };
+	ws: { on: (event: string, handler: (node: unknown) => void) => void };
 	user: { id: string } | undefined;
 	sendMessage: (
 		jid: string,
@@ -46,6 +49,8 @@ mock.module("@whiskeysockets/baileys", () => ({
 		return fakeSocket;
 	},
 	DisconnectReason: { loggedOut: 401 },
+	normalizeMessageContent,
+	generateMessageIDV2: () => "wa-message-1",
 	fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 0] }),
 	useMultiFileAuthState: async () => ({
 		state: { creds: {}, keys: {} },
@@ -77,6 +82,11 @@ describe("BaileysProvider", () => {
 		onWhatsAppCalls = [];
 		fakeSocket = {
 			ev: {
+				on: (event, handler) => {
+					handlers[event] = handler;
+				},
+			},
+			ws: {
 				on: (event, handler) => {
 					handlers[event] = handler;
 				},
@@ -384,5 +394,138 @@ describe("BaileysProvider", () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 
 		expect(await provider.getStatus()).toEqual({ status: "disconnected" });
+	});
+
+	describe("message reporting", () => {
+		const CONTACT = "5581988888888@s.whatsapp.net";
+		const LID = "123456789012345@lid";
+		let reported: WhatsAppMessage[];
+		let logLines: string[];
+		let provider: InstanceType<typeof BaileysProvider>;
+
+		beforeEach(async () => {
+			reported = [];
+			logLines = [];
+			provider = new BaileysProvider(
+				sessionPath,
+				createLogger({ write: (line) => logLines.push(line) }),
+			);
+			provider.onMessage((message) => reported.push(message));
+			await provider.connect();
+		});
+
+		function upsert(
+			key: { remoteJid: string; fromMe?: boolean; id?: string },
+			message: Record<string, unknown>,
+		) {
+			handlers["messages.upsert"]?.({
+				type: "notify",
+				messages: [
+					{
+						key: { fromMe: false, id: "wa-in-1", ...key },
+						messageTimestamp: 1_790_000_000,
+						message,
+					},
+				],
+			});
+		}
+
+		it("keeps the original timestamp of the message", () => {
+			upsert({ remoteJid: CONTACT }, { conversation: "hi" });
+
+			expect(reported[0]?.timestamp).toBe("2026-09-21T14:13:20.000Z");
+		});
+
+		it("ignores group messages, status broadcasts and newsletters", () => {
+			for (const remoteJid of [
+				"120363000000000000@g.us",
+				"status@broadcast",
+				"5581988888888@broadcast",
+				"120363000000000000@newsletter",
+			]) {
+				upsert({ remoteJid }, { conversation: "hi" });
+			}
+
+			expect(reported).toEqual([]);
+		});
+
+		it.each([
+			[{ extendedTextMessage: { text: "a link" } }, "text", "a link"],
+			[{ audioMessage: {} }, "audio", null],
+			[{ imageMessage: { caption: "look" } }, "image", "look"],
+			[{ imageMessage: {} }, "image", null],
+			[{ videoMessage: { caption: "clip" } }, "other", "clip"],
+			[{ stickerMessage: {} }, "other", null],
+			[
+				{ ephemeralMessage: { message: { conversation: "vanishing" } } },
+				"text",
+				"vanishing",
+			],
+		] as const)("classifies %j as %s", (message, type, text) => {
+			upsert({ remoteJid: CONTACT }, message);
+
+			expect(reported).toMatchObject([{ type, text }]);
+		});
+
+		it.each([
+			[{ protocolMessage: { type: 0 } }],
+			[{ reactionMessage: { text: "+1" } }],
+			[{ pollUpdateMessage: {} }],
+			[{ senderKeyDistributionMessage: {}, messageContextInfo: {} }],
+		])("ignores %j, which is not a message of its own", (message) => {
+			upsert({ remoteJid: CONTACT }, message);
+
+			expect(reported).toEqual([]);
+		});
+
+		it("reports a message the user sends from the phone", () => {
+			upsert({ remoteJid: CONTACT, fromMe: true }, { conversation: "hi" });
+
+			expect(reported).toMatchObject([
+				{ phone: "5581988888888", direction: "outbound", origin: "phone" },
+			]);
+		});
+
+		it("resolves a LID sender through the stanza's sender_pn", () => {
+			handlers["CB:message"]?.({
+				attrs: { from: LID, sender_pn: CONTACT },
+			});
+
+			upsert({ remoteJid: LID }, { conversation: "hi" });
+
+			expect(reported).toMatchObject([{ phone: "5581988888888" }]);
+		});
+
+		it("resolves a LID recipient of a phone send through peer_recipient_pn, not the user's own number", () => {
+			handlers["CB:message"]?.({
+				attrs: {
+					from: "999999999999999:3@lid",
+					recipient: LID,
+					sender_pn: "5582999999999@s.whatsapp.net",
+					peer_recipient_pn: CONTACT,
+				},
+			});
+
+			upsert({ remoteJid: LID, fromMe: true }, { conversation: "hi" });
+
+			expect(reported).toMatchObject([{ phone: "5581988888888" }]);
+		});
+
+		it("resolves a LID the contact shared a phone number for", () => {
+			handlers["chats.phoneNumberShare"]?.({ lid: LID, jid: CONTACT });
+
+			upsert({ remoteJid: LID }, { conversation: "hi" });
+
+			expect(reported).toMatchObject([{ phone: "5581988888888" }]);
+		});
+
+		it("drops a message whose LID cannot be resolved, logging it without content", () => {
+			upsert({ remoteJid: LID }, { conversation: "top secret" });
+
+			expect(reported).toEqual([]);
+			const log = logLines.join("");
+			expect(log).toContain("MESSAGE_PHONE_UNRESOLVED");
+			expect(log).not.toContain("top secret");
+		});
 	});
 });

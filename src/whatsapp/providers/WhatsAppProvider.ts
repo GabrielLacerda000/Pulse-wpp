@@ -15,6 +15,26 @@ export type SendMessageResult =
 	| { success: false; error: string };
 
 /**
+ * A direct (one-to-one) WhatsApp message the provider saw, in either
+ * direction. Group messages and status broadcasts are never reported.
+ */
+export type WhatsAppMessage = {
+	messageId: string;
+	/** The contact's number: country code and digits only. */
+	phone: string;
+	direction: "inbound" | "outbound";
+	/** "gatewayApi" only for messages sent with `sendMessage()`. */
+	origin: "gatewayApi" | "phone";
+	type: "text" | "audio" | "image" | "other";
+	/** The text, or the caption of a media message; null when there is none. */
+	text: string | null;
+	/** When WhatsApp says the message was sent (ISO 8601, UTC). */
+	timestamp: string;
+};
+
+export type WhatsAppMessageListener = (message: WhatsAppMessage) => void;
+
+/**
  * Contract every WhatsApp integration must follow (PRD §5.2). The rest of
  * the application depends on this interface, never on a concrete provider.
  */
@@ -24,4 +44,5 @@ export interface WhatsAppProvider {
 	getStatus(): Promise<WhatsAppStatusInfo>;
 	getQrCode(): Promise<string | null>;
 	sendMessage(phone: string, message: string): Promise<SendMessageResult>;
+	onMessage(listener: WhatsAppMessageListener): void;
 }

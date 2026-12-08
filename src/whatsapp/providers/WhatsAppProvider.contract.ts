@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import type { WhatsAppProvider } from "./WhatsAppProvider";
+import type { WhatsAppMessage, WhatsAppProvider } from "./WhatsAppProvider";
 
 /**
  * Wiring a provider needs to reach qr_required/connected differs per
@@ -11,10 +11,12 @@ export type WhatsAppProviderHarness = {
 	provider: WhatsAppProvider;
 	reachQrRequired(): Promise<void>;
 	reachConnected(): Promise<void>;
+	receiveTextMessage(phone: string, text: string): Promise<void>;
 	teardown?(): Promise<void>;
 };
 
 const PHONE = "5582999999999";
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /**
  * Contract every `WhatsAppProvider` implementation must satisfy. Instantiate
@@ -84,6 +86,48 @@ export function runWhatsAppProviderContract(
 				success: false,
 				error: "WhatsApp is not connected.",
 			});
+		});
+
+		it("reports a message a contact sends", async () => {
+			const reported: WhatsAppMessage[] = [];
+			harness.provider.onMessage((message) => reported.push(message));
+			await harness.reachConnected();
+
+			await harness.receiveTextMessage(PHONE, "hello");
+
+			expect(reported).toEqual([
+				{
+					messageId: expect.any(String),
+					phone: PHONE,
+					direction: "inbound",
+					origin: "phone",
+					type: "text",
+					text: "hello",
+					timestamp: expect.stringMatching(ISO_TIMESTAMP),
+				},
+			]);
+		});
+
+		it("reports a message sent through the gateway API", async () => {
+			const reported: WhatsAppMessage[] = [];
+			harness.provider.onMessage((message) => reported.push(message));
+			await harness.reachConnected();
+
+			const result = await harness.provider.sendMessage(PHONE, "hi");
+			await new Promise((resolve) => setTimeout(resolve, 0));
+
+			expect(result.success).toBe(true);
+			expect(reported).toEqual([
+				{
+					messageId: result.success ? result.messageId : "",
+					phone: PHONE,
+					direction: "outbound",
+					origin: "gatewayApi",
+					type: "text",
+					text: "hi",
+					timestamp: expect.stringMatching(ISO_TIMESTAMP),
+				},
+			]);
 		});
 
 		it("sends a message once connected", async () => {

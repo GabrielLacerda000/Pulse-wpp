@@ -15,6 +15,9 @@ export type LogEvent =
 	| "MESSAGE_SEND_STARTED"
 	| "MESSAGE_SENT"
 	| "MESSAGE_SEND_FAILED"
+	| "MESSAGE_PHONE_UNRESOLVED"
+	| "WEBHOOK_DELIVERED"
+	| "WEBHOOK_DELIVERY_FAILED"
 	| "API_REQUEST"
 	| "API_AUTH_FAILED"
 	| "PROVIDER_INITIALIZED"
@@ -38,6 +41,7 @@ const SENSITIVE_FIELDS = [
 	"sessionCredentials",
 	"message",
 	"messageContent",
+	"text",
 ];
 
 const redactPaths = SENSITIVE_FIELDS.flatMap((field) => [

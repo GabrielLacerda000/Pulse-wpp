@@ -12,12 +12,13 @@ comportamento de resiliência que o Pulse precisa saber lidar.
 
 ## 1. O que funciona hoje
 
-Implementado e testado (80 testes automatizados, `bun test`):
+Implementado e testado (`bun test`):
 
 - Health check público.
 - Autenticação por API Key em todas as demais rotas.
 - Ciclo completo de conexão do WhatsApp: gerar QR, conectar, status, desconectar.
 - Envio de mensagem de texto simples.
+- Webhook assinado com cada mensagem direta recebida ou enviada (seção 7).
 - **Resiliência**: reconexão automática após queda transitória (sem pedir QR
   de novo), distinção entre "caiu a conexão" e "logout real" (sessão
   encerrada no celular), e o servidor HTTP nunca cai por falha do WhatsApp —
@@ -223,14 +224,89 @@ demais são erros de estado/validação e não adianta repetir sem mudar algo.
 - **Servidor do `pulse-wpp` não cai** por falha do WhatsApp — se uma request
   falhar com `PROVIDER_UNAVAILABLE`/`INTERNAL_ERROR`, o serviço continua no
   ar; vale a pena o Pulse ter um retry com backoff para esses dois casos.
-- Hoje **não há webhook/push** de mudança de status — a única forma de saber
+- Hoje **não há webhook/push** de mudança de status (o webhook da seção 7 é
+  só de mensagens) — a única forma de saber
   que o QR foi escaneado ou que a sessão caiu é fazer **polling** de
   `GET /whatsapp/status` (ver PRD §24 "Comunicação em tempo real", que ainda
   não está implementado neste repo — item de roadmap).
 
 ---
 
-## 7. Configuração do lado do `pulse-wpp`
+## 7. Webhook de mensagens
+
+O `pulse-wpp` faz um `POST` em `PULSE_WEBHOOK_URL` para cada mensagem direta
+(um para um) que enxerga: o que um contato envia, o que o usuário envia pelo
+celular e o que sai por `POST /messages`.
+
+### Requisição
+
+```http
+POST <PULSE_WEBHOOK_URL>
+Content-Type: application/json
+X-Pulse-Signature: sha256=<hex>
+```
+
+```json
+{
+  "eventId": "8f0e2c0a-2f0b-4c1e-9a53-0f6b1f0d9a11",
+  "messageId": "3EB0C431A2F1D9E4B7",
+  "phone": "5582999999999",
+  "direction": "inbound",
+  "origin": "phone",
+  "type": "text",
+  "text": "Olá!",
+  "timestamp": "2026-09-21T14:13:20.000Z"
+}
+```
+
+| Campo       | Tipo             | Significado |
+|-------------|------------------|-------------|
+| `eventId`   | string (UUID)    | Identificador único do evento. |
+| `messageId` | string           | Id da mensagem no WhatsApp. Em envios pela API, é o mesmo `messageId` devolvido por `POST /messages`. |
+| `phone`     | string           | Número do **contato** (nunca o do próprio usuário, salvo conversa consigo mesmo), só dígitos com código do país. Pode diferir no 9º dígito do número usado no envio. |
+| `direction` | `inbound` \| `outbound` | `inbound`: o contato enviou. `outbound`: o usuário enviou. |
+| `origin`    | `gatewayApi` \| `phone` | `gatewayApi`: saiu por `POST /messages`. `phone`: todo o resto, inclusive o que o contato envia. |
+| `type`      | `text` \| `audio` \| `image` \| `other` | `other`: vídeo, documento, figurinha, localização, contato, enquete etc. |
+| `text`      | string \| `null` | O texto, ou a legenda de imagem/vídeo/documento. `null` quando não há. |
+| `timestamp` | string (ISO 8601, UTC) | Horário original da mensagem, que pode ser bem anterior à entrega. |
+
+### Assinatura
+
+`X-Pulse-Signature` é `sha256=` seguido do HMAC-SHA256, em hexadecimal
+minúsculo, do **corpo bruto** da requisição, usando `PULSE_WEBHOOK_SECRET`
+como chave. Verifique sobre os bytes recebidos, antes de decodificar o JSON,
+e compare em tempo constante:
+
+```php
+$expected = 'sha256='.hash_hmac('sha256', $request->getContent(), $secret);
+
+abort_unless(hash_equals($expected, (string) $request->header('X-Pulse-Signature')), 401);
+```
+
+### Entrega
+
+- Qualquer resposta `2xx` conta como entregue. Redirecionamentos não são
+  seguidos e contam como falha. O timeout é de 10 segundos.
+- **Por enquanto há uma única tentativa**: se o Pulse estiver fora do ar ou
+  responder erro, o evento se perde (fica só o log `WEBHOOK_DELIVERY_FAILED`,
+  sem o conteúdo). Entrega durável com retentativas é o próximo ticket
+  (`pulse-wpp#9`).
+- Não há garantia de ordem; use `timestamp`.
+- Trate o recebimento como idempotente por `eventId` **e** `messageId`: o
+  WhatsApp pode reapresentar a mesma mensagem, que sai com `eventId` novo.
+
+### O que não é reportado
+
+- Grupos, status, listas de transmissão e canais.
+- Reações, edições, mensagens apagadas, votos de enquete e mensagens de
+  controle do protocolo.
+- Mensagens de um contato identificado só por LID (identificador interno do
+  WhatsApp) cujo telefone o `pulse-wpp` ainda não conseguiu descobrir. Isso
+  gera o log `MESSAGE_PHONE_UNRESOLVED`.
+
+---
+
+## 8. Configuração do lado do `pulse-wpp`
 
 Variáveis de ambiente relevantes para quem for subir uma instância para o
 Pulse consumir (ver `.env.example`):
@@ -242,6 +318,8 @@ WHATSAPP_PROVIDER=baileys        # "fake" e "baileys-stub" são só para dev/tes
 WHATSAPP_SESSION_PATH=./sessions
 PULSE_WPP_API_KEY=<mesma chave usada pelo Pulse no header Authorization>
 LOG_LEVEL=info
+PULSE_WEBHOOK_URL=<URL do Pulse que recebe as mensagens>
+PULSE_WEBHOOK_SECRET=<segredo compartilhado, usado na assinatura HMAC>
 ```
 
 Em produção, `WHATSAPP_PROVIDER` precisa ser `baileys` (os outros dois valores
@@ -249,7 +327,7 @@ não conectam a um WhatsApp real).
 
 ---
 
-## 8. Próximos passos (roadmap, ainda não disponível para o Pulse)
+## 9. Próximos passos (roadmap, ainda não disponível para o Pulse)
 
 Do `docs/PRD.md`, o que vem depois da Fase 1 (gateway, concluída):
 
