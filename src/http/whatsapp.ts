@@ -1,4 +1,4 @@
-import { Elysia } from "elysia";
+import { type Context, Elysia } from "elysia";
 import type { Logger } from "pino";
 import type { WhatsAppStatusInfo } from "../whatsapp/providers/WhatsAppProvider";
 import type { WhatsAppConnectionService } from "../whatsapp/services/WhatsAppConnectionService";
@@ -12,7 +12,7 @@ import { type ErrorEnvelope, errorEnvelope } from "./errors";
  */
 async function withProviderErrorHandling(
 	logger: Logger,
-	set: { status?: number },
+	set: Context["set"],
 	operation: () => Promise<WhatsAppStatusInfo>,
 ): Promise<WhatsAppStatusInfo | ErrorEnvelope> {
 	try {
