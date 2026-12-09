@@ -187,14 +187,14 @@ export class BaileysProvider implements WhatsAppProvider {
 			socket.ev.on("connection.update", (update) =>
 				this.handleConnectionUpdate(update),
 			);
-			// Baileys 6.17.16 drops the phone number when it decodes a LID chat
-			// (see BaileysProvider.lid.test.ts), so it is read off the raw
-			// stanza, which arrives before the decrypted message does.
+			// The decoded key of a LID chat carries the phone number in
+			// remoteJidAlt (see BaileysProvider.lid.test.ts); the raw stanza and
+			// the LID mapping events are extra sources that arrive earlier.
 			socket.ws.on("CB:message", (node: MessageStanza) =>
 				this.learnPhoneFromStanza(node),
 			);
-			socket.ev.on("chats.phoneNumberShare", ({ lid, jid }) =>
-				this.learnPhone(lid, jid),
+			socket.ev.on("lid-mapping.update", ({ lid, pn }) =>
+				this.learnPhone(lid, pn),
 			);
 			// "notify" is live traffic; "append" carries our own API sends and
 			// whatever arrived while offline. Both are reported.
@@ -362,6 +362,9 @@ export class BaileysProvider implements WhatsAppProvider {
 		const content = readContent(message.message);
 		if (!content) {
 			return;
+		}
+		if (isLidJid(remoteJid)) {
+			this.learnPhone(remoteJid, message.key.remoteJidAlt);
 		}
 		const user = extractJidUser(remoteJid);
 		const phone = isLidJid(remoteJid) ? this.phonesByLid.get(user ?? "") : user;

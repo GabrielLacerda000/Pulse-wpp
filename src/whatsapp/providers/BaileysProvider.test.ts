@@ -529,7 +529,7 @@ describe("BaileysProvider", () => {
 		});
 
 		it("resolves a LID the contact shared a phone number for", () => {
-			handlers["chats.phoneNumberShare"]?.({ lid: LID, jid: CONTACT });
+			handlers["lid-mapping.update"]?.({ lid: LID, pn: CONTACT });
 
 			upsert({ remoteJid: LID }, { conversation: "hi" });
 

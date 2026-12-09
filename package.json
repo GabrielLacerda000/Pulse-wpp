@@ -9,7 +9,7 @@
     "format": "biome format --write ."
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^6.17.16",
+    "@whiskeysockets/baileys": "7.2.0",
     "elysia": "latest",
     "pino": "^10.3.1"
   },
