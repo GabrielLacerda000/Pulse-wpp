@@ -23,6 +23,7 @@ export class FakeProvider implements WhatsAppProvider {
 	private qrCode: string | null = null;
 	private readonly messageListeners: WhatsAppMessageListener[] = [];
 	private paired: boolean;
+	private sendsUnconfirmed = false;
 
 	constructor({ persistedSession = false } = {}) {
 		this.paired = persistedSession;
@@ -67,11 +68,18 @@ export class FakeProvider implements WhatsAppProvider {
 	async sendMessage(
 		phone: string,
 		message: string,
+		messageId = `fake-message-${crypto.randomUUID()}`,
 	): Promise<SendMessageResult> {
 		if (this.status !== "connected") {
 			return { success: false, error: "WhatsApp is not connected." };
 		}
-		const messageId = `fake-message-${crypto.randomUUID()}`;
+		if (this.sendsUnconfirmed) {
+			return {
+				success: false,
+				error: "Message delivery could not be confirmed.",
+				unconfirmed: true,
+			};
+		}
 		this.emitMessage({
 			messageId,
 			phone,
@@ -108,6 +116,11 @@ export class FakeProvider implements WhatsAppProvider {
 		for (const listener of this.messageListeners) {
 			listener({ ...message, timestamp });
 		}
+	}
+
+	/** Stands in for sends whose outcome the provider cannot tell. */
+	simulateUnconfirmedSends(): void {
+		this.sendsUnconfirmed = true;
 	}
 
 	simulateQrScanned(): void {

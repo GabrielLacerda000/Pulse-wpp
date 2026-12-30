@@ -5,6 +5,7 @@ import { createLogger } from "../logger";
 import { FakeProvider } from "../whatsapp/providers/FakeProvider";
 import { WhatsAppMessageService } from "../whatsapp/services/WhatsAppMessageService";
 import { createAuthPlugin } from "./auth";
+import { createErrorHandlerPlugin } from "./errorHandler";
 import { createMessagesPlugin } from "./messages";
 
 const API_KEY = "secret-key";
@@ -28,6 +29,7 @@ function testApp() {
 	const provider = new FakeProvider();
 	const service = new WhatsAppMessageService(provider, logger);
 	const app = new Elysia()
+		.use(createErrorHandlerPlugin(logger))
 		.use(createAuthPlugin(testConfig(), logger))
 		.use(createMessagesPlugin(service));
 
@@ -81,6 +83,84 @@ describe("POST /messages", () => {
 		const json = (await res.json()) as { success: boolean; messageId: string };
 		expect(json.success).toBe(true);
 		expect(json.messageId).toStartWith("fake-message-");
+	});
+
+	it("answers with the messageId the caller chose", async () => {
+		const { app } = await connectedApp();
+
+		const res = await app.handle(
+			authedRequest("/messages", {
+				method: "POST",
+				body: JSON.stringify({
+					phone: "5582999999999",
+					message: "Olá!",
+					messageId: "3EB0C431A2F1D9E4B7A2F1",
+				}),
+			}),
+		);
+
+		expect(await res.json()).toEqual({
+			success: true,
+			messageId: "3EB0C431A2F1D9E4B7A2F1",
+		});
+	});
+
+	it.each([
+		"",
+		"abc",
+		"3EB0C431A2F1D9E4B7",
+		"3EB0c431a2f1d9e4b7a2f1",
+		"3EB1C431A2F1D9E4B7A2F1",
+		"3EB0C431A2F1D9E4B7A2F1FF",
+		"3EB0C431A2F1D9E4B7A2F1\n",
+		null,
+		123,
+	])("rejects messageId %p and sends nothing", async (messageId) => {
+		const { app, provider } = await connectedApp();
+		const reported: unknown[] = [];
+		provider.onMessage((message) => reported.push(message));
+
+		const res = await app.handle(
+			authedRequest("/messages", {
+				method: "POST",
+				body: JSON.stringify({
+					phone: "5582999999999",
+					message: "Olá!",
+					messageId,
+				}),
+			}),
+		);
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			error: { code: "INVALID_REQUEST" },
+		});
+		expect(reported).toEqual([]);
+	});
+
+	it.each([
+		[{ unconfirmed: true as const }, 504, "MESSAGE_SEND_UNCONFIRMED"],
+		[{}, 502, "MESSAGE_SEND_FAILED"],
+	])("maps a failed send %p to %p %s", async (flags, status, code) => {
+		const { app, provider } = await connectedApp();
+		provider.sendMessage = async () => ({
+			success: false,
+			error: "Failed to send message.",
+			...flags,
+		});
+
+		const res = await app.handle(
+			authedRequest("/messages", {
+				method: "POST",
+				body: JSON.stringify({ phone: "5582999999999", message: "Olá!" }),
+			}),
+		);
+
+		expect(res.status).toBe(status);
+		expect(await res.json()).toEqual({
+			success: false,
+			error: { code, message: "Failed to send message." },
+		});
 	});
 
 	it("returns INVALID_REQUEST for a malformed phone", async () => {

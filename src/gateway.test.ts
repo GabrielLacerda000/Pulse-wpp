@@ -136,6 +136,23 @@ describe("gateway", () => {
 		expect(received.map((event) => event.text)).toEqual(["old", "new"]);
 	});
 
+	it("reports an API send to Pulse under the messageId Pulse chose", async () => {
+		const provider = new FakeProvider();
+		const gateway = boot(provider);
+		await post(gateway, "/whatsapp/connect");
+		provider.simulateQrScanned();
+		const messageId = "3EB0C431A2F1D9E4B7A2F1";
+
+		await post(gateway, "/messages", {
+			phone: PHONE,
+			message: "hello",
+			messageId,
+		});
+		await waitFor(() => received.length === 1);
+
+		expect(received[0]).toMatchObject({ messageId, origin: "gatewayApi" });
+	});
+
 	async function get(gateway: Gateway, path: string) {
 		const response = await gateway.app.handle(authedRequest(path));
 		return response.json();

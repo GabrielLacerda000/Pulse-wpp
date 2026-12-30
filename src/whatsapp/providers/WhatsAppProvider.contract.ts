@@ -12,10 +12,13 @@ export type WhatsAppProviderHarness = {
 	reachQrRequired(): Promise<void>;
 	reachConnected(): Promise<void>;
 	receiveTextMessage(phone: string, text: string): Promise<void>;
+	/** Makes later sends end with no way to know whether they went out. */
+	makeSendsUnconfirmed(): void;
 	teardown?(): Promise<void>;
 };
 
 const PHONE = "5582999999999";
+const MESSAGE_ID = "3EB0C431A2F1D9E4B7A2F1";
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /**
@@ -134,6 +137,37 @@ export function runWhatsAppProviderContract(
 					timestamp: expect.stringMatching(ISO_TIMESTAMP),
 				},
 			]);
+		});
+
+		it("sends and reports a message under the id the caller chose", async () => {
+			const reported: WhatsAppMessage[] = [];
+			harness.provider.onMessage((message) => reported.push(message));
+			await harness.reachConnected();
+
+			const result = await harness.provider.sendMessage(
+				PHONE,
+				"hi",
+				MESSAGE_ID,
+			);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+
+			expect(result).toEqual({ success: true, messageId: MESSAGE_ID });
+			expect(reported).toMatchObject([
+				{ messageId: MESSAGE_ID, origin: "gatewayApi" },
+			]);
+		});
+
+		it("says when it cannot know whether a message went out", async () => {
+			await harness.reachConnected();
+			harness.makeSendsUnconfirmed();
+
+			const result = await harness.provider.sendMessage(
+				PHONE,
+				"hi",
+				MESSAGE_ID,
+			);
+
+			expect(result).toMatchObject({ success: false, unconfirmed: true });
 		});
 
 		it("sends a message once connected", async () => {

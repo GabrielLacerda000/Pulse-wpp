@@ -270,6 +270,99 @@ describe("BaileysProvider", () => {
 		});
 	});
 
+	describe("send outcome", () => {
+		const MESSAGE_ID = "3EB0C431A2F1D9E4B7A2F1";
+
+		async function connectedProvider() {
+			const provider = new BaileysProvider(sessionPath, silentLogger());
+			await provider.connect();
+			fakeSocket.user = { id: "5582999999999@s.whatsapp.net" };
+			emitConnectionUpdate({ connection: "open" });
+			return provider;
+		}
+
+		function echoOrigins(provider: InstanceType<typeof BaileysProvider>) {
+			const origins: string[] = [];
+			provider.onMessage((message) => origins.push(message.origin));
+			return () => {
+				handlers["messages.upsert"]?.({
+					type: "append",
+					messages: [
+						{
+							key: {
+								remoteJid: "5581988888888@s.whatsapp.net",
+								fromMe: true,
+								id: MESSAGE_ID,
+							},
+							messageTimestamp: 1_790_000_000,
+							message: { conversation: "hello" },
+						},
+					],
+				});
+				return origins;
+			};
+		}
+
+		it.each([
+			[
+				"throws",
+				async () => {
+					throw new Error("Timed Out");
+				},
+			],
+			["returns no message", async () => undefined],
+		])(
+			"is unconfirmed when the socket %s, and a late echo is still the gateway's",
+			async (_, send) => {
+				const provider = await connectedProvider();
+				const echo = echoOrigins(provider);
+				fakeSocket.sendMessage = send;
+
+				const result = await provider.sendMessage(
+					"5581988888888",
+					"hello",
+					MESSAGE_ID,
+				);
+
+				expect(result).toMatchObject({ success: false, unconfirmed: true });
+				expect(echo()).toEqual(["gatewayApi"]);
+			},
+		);
+
+		it("is a certain failure when onWhatsApp throws", async () => {
+			const provider = await connectedProvider();
+			fakeSocket.onWhatsApp = async () => {
+				throw new Error("Timed Out");
+			};
+
+			const result = await provider.sendMessage("5581988888888", "hello");
+
+			expect(result).toEqual({
+				success: false,
+				error: "Failed to send message.",
+			});
+			expect(sentMessages).toEqual([]);
+		});
+
+		it("is a certain failure when the socket closes before the send", async () => {
+			const provider = await connectedProvider();
+			const onWhatsApp = fakeSocket.onWhatsApp;
+			fakeSocket.onWhatsApp = async (phone) => {
+				emitConnectionUpdate({ connection: "close" });
+				return onWhatsApp(phone);
+			};
+
+			const result = await provider.sendMessage("5581988888888", "hello");
+			await provider.disconnect();
+
+			expect(result).toEqual({
+				success: false,
+				error: "WhatsApp is not connected.",
+			});
+			expect(sentMessages).toEqual([]);
+		});
+	});
+
 	it("closes the socket and keeps the session on disconnect", async () => {
 		const provider = new BaileysProvider(sessionPath, silentLogger());
 		await provider.connect();

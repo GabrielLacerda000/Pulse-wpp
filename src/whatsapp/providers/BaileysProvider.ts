@@ -272,6 +272,7 @@ export class BaileysProvider implements WhatsAppProvider {
 	async sendMessage(
 		phone: string,
 		message: string,
+		requestedMessageId?: string,
 	): Promise<SendMessageResult> {
 		if (this.status !== "connected" || !this.socket) {
 			return { success: false, error: "WhatsApp is not connected." };
@@ -279,7 +280,9 @@ export class BaileysProvider implements WhatsAppProvider {
 
 		// Chosen before sending, so the echo on messages.upsert, which can
 		// arrive at any point after the send starts, is recognised as ours.
-		const messageId = generateMessageIDV2(this.socket.user?.id);
+		const messageId =
+			requestedMessageId ?? generateMessageIDV2(this.socket.user?.id);
+		let jid: string;
 
 		try {
 			// Baileys resolves sendMessage() as soon as the WhatsApp relay
@@ -311,21 +314,51 @@ export class BaileysProvider implements WhatsAppProvider {
 			// ambiguity). Rebuilding the JID from the raw input instead would
 			// target a nonexistent device: Baileys still accepts the send and
 			// returns a messageId, but nothing is ever delivered.
-			this.pendingApiMessageIds.add(messageId);
-			const sent = await this.socket.sendMessage(
-				match?.jid ?? toJid(phone),
+			jid = match?.jid ?? toJid(phone);
+		} catch (error) {
+			this.logger.error({ event: "MESSAGE_SEND_FAILED", phone, error });
+			return { success: false, error: "Failed to send message." };
+		}
+
+		// The connection may have closed during the lookup above.
+		const socket = this.socket;
+		if (!socket) {
+			return { success: false, error: "WhatsApp is not connected." };
+		}
+
+		// From here on a failure does not prove the message stayed: Baileys can
+		// throw after the bytes left, and emits no local echo when it does. The
+		// id stays pending so that one arriving anyway is not taken for a
+		// message typed on the phone.
+		this.pendingApiMessageIds.add(messageId);
+		const unconfirmed: SendMessageResult = {
+			success: false,
+			error: "Message delivery could not be confirmed.",
+			unconfirmed: true,
+		};
+		try {
+			const sent = await socket.sendMessage(
+				jid,
 				{ text: message },
 				{ messageId },
 			);
 			if (!sent?.key.id) {
-				this.pendingApiMessageIds.delete(messageId);
-				return { success: false, error: "Failed to send message." };
+				this.logger.error({
+					event: "MESSAGE_SEND_UNCONFIRMED",
+					phone,
+					messageId,
+				});
+				return unconfirmed;
 			}
 			return { success: true, messageId: sent.key.id };
 		} catch (error) {
-			this.pendingApiMessageIds.delete(messageId);
-			this.logger.error({ event: "MESSAGE_SEND_FAILED", phone, error });
-			return { success: false, error: "Failed to send message." };
+			this.logger.error({
+				event: "MESSAGE_SEND_UNCONFIRMED",
+				phone,
+				messageId,
+				error,
+			});
+			return unconfirmed;
 		}
 	}
 

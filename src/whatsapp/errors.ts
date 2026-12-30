@@ -25,3 +25,11 @@ export class MessageSendError extends Error {
 		this.name = "MessageSendError";
 	}
 }
+
+/** The message may or may not have gone out. */
+export class MessageSendUnconfirmedError extends Error {
+	constructor(reason: string) {
+		super(reason);
+		this.name = "MessageSendUnconfirmedError";
+	}
+}

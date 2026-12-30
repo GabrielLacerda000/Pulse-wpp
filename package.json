@@ -1,23 +1,23 @@
 {
-  "name": "Pulse-wpp",
-  "version": "1.0.50",
-  "scripts": {
-    "test": "bun test",
-    "dev": "bun run --watch src/index.ts",
-    "typecheck": "tsc --noEmit",
-    "lint": "biome check .",
-    "format": "biome format --write ."
-  },
-  "dependencies": {
-    "@whiskeysockets/baileys": "7.2.0",
-    "elysia": "latest",
-    "pino": "^10.3.1"
-  },
-  "devDependencies": {
-    "@biomejs/biome": "^2.5.10",
-    "bun-types": "latest",
-    "qrcode": "^1.5.4",
-    "qrcode-terminal": "^0.12.0"
-  },
-  "module": "src/index.js"
+	"name": "Pulse-wpp",
+	"version": "1.0.50",
+	"scripts": {
+		"test": "bun test",
+		"dev": "bun run --watch src/index.ts",
+		"typecheck": "tsc --noEmit",
+		"lint": "biome check .",
+		"format": "biome format --write ."
+	},
+	"dependencies": {
+		"@whiskeysockets/baileys": "7.2.0",
+		"elysia": "latest",
+		"pino": "^10.3.1"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.5.10",
+		"bun-types": "latest",
+		"qrcode": "^1.5.4",
+		"qrcode-terminal": "^0.12.0"
+	},
+	"module": "src/index.js"
 }

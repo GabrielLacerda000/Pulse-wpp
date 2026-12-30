@@ -106,6 +106,11 @@ runWhatsAppProviderContract("BaileysProvider", async () => {
 			fakeSocket.user = { id: "5582999999999@s.whatsapp.net" };
 			emitConnectionUpdate({ connection: "open" });
 		},
+		makeSendsUnconfirmed: () => {
+			fakeSocket.sendMessage = async () => {
+				throw new Error("Timed Out");
+			};
+		},
 		receiveTextMessage: async (phone, text) => {
 			emitUpsert(`${phone}@s.whatsapp.net`, false, "wa-inbound-1", text);
 		},

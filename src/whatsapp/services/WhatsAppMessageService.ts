@@ -2,6 +2,7 @@ import type { Logger } from "pino";
 import {
 	InvalidPhoneError,
 	MessageSendError,
+	MessageSendUnconfirmedError,
 	WhatsAppAuthRequiredError,
 	WhatsAppNotConnectedError,
 } from "../errors";
@@ -21,12 +22,16 @@ export class WhatsAppMessageService {
 		private readonly logger: Logger,
 	) {}
 
-	async send(phone: string, message: string): Promise<SendMessageOutcome> {
+	async send(
+		phone: string,
+		message: string,
+		messageId?: string,
+	): Promise<SendMessageOutcome> {
 		if (!isValidPhoneNumber(phone)) {
 			throw new InvalidPhoneError(phone);
 		}
 
-		this.logger.info({ event: "MESSAGE_SEND_STARTED", phone });
+		this.logger.info({ event: "MESSAGE_SEND_STARTED", phone, messageId });
 
 		const status = await this.provider.getStatus();
 		if (status.status === "logged_out") {
@@ -46,8 +51,17 @@ export class WhatsAppMessageService {
 			throw new WhatsAppNotConnectedError();
 		}
 
-		const result = await this.provider.sendMessage(phone, message);
+		const result = await this.provider.sendMessage(phone, message, messageId);
 		if (!result.success) {
+			if (result.unconfirmed) {
+				this.logger.error({
+					event: "MESSAGE_SEND_UNCONFIRMED",
+					phone,
+					messageId,
+					error: result.error,
+				});
+				throw new MessageSendUnconfirmedError(result.error);
+			}
 			this.logger.error({
 				event: "MESSAGE_SEND_FAILED",
 				phone,

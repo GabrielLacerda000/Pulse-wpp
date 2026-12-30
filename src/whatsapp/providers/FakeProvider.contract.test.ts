@@ -11,6 +11,7 @@ runWhatsAppProviderContract("FakeProvider", () => {
 			await provider.connect();
 			provider.simulateQrScanned();
 		},
+		makeSendsUnconfirmed: () => provider.simulateUnconfirmedSends(),
 		receiveTextMessage: async (phone, text) => {
 			provider.simulateIncomingMessage({ phone, text });
 		},
