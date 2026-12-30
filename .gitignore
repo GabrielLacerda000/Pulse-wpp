@@ -31,6 +31,8 @@ yarn-error.log*
 
 # whatsapp session/auth data
 /sessions/
+# sessions renamed aside on logout, still holding credentials
+/sessions.stale-*/
 /auth/
 
 # vercel

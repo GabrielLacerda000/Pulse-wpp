@@ -12,7 +12,15 @@ export type WhatsAppStatusInfo = {
 
 export type SendMessageResult =
 	| { success: true; messageId: string }
-	| { success: false; error: string };
+	| {
+			success: false;
+			error: string;
+			/**
+			 * Set when the message was handed to WhatsApp and may have gone out.
+			 * Without it, the message certainly did not.
+			 */
+			unconfirmed?: true;
+	  };
 
 /**
  * A direct (one-to-one) WhatsApp message the provider saw, in either
@@ -45,6 +53,11 @@ export interface WhatsAppProvider {
 	disconnect(): Promise<void>;
 	getStatus(): Promise<WhatsAppStatusInfo>;
 	getQrCode(): Promise<string | null>;
-	sendMessage(phone: string, message: string): Promise<SendMessageResult>;
+	/** `messageId` is used as the message's id; one is generated without it. */
+	sendMessage(
+		phone: string,
+		message: string,
+		messageId?: string,
+	): Promise<SendMessageResult>;
 	onMessage(listener: WhatsAppMessageListener): void;
 }

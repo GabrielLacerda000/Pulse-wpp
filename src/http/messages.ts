@@ -2,18 +2,26 @@ import { Elysia, t } from "elysia";
 import {
 	InvalidPhoneError,
 	MessageSendError,
+	MessageSendUnconfirmedError,
 	WhatsAppAuthRequiredError,
 	WhatsAppNotConnectedError,
 } from "../whatsapp/errors";
 import type { WhatsAppMessageService } from "../whatsapp/services/WhatsAppMessageService";
 import { errorEnvelope } from "./errors";
 
+/** The format of the ids Baileys generates (generateMessageIDV2). */
+const MESSAGE_ID_PATTERN = "^3EB0[0-9A-F]{18}$";
+
 export function createMessagesPlugin(service: WhatsAppMessageService) {
 	return new Elysia({ name: "messages" }).post(
 		"/messages",
 		async ({ body, set }) => {
 			try {
-				const { messageId } = await service.send(body.phone, body.message);
+				const { messageId } = await service.send(
+					body.phone,
+					body.message,
+					body.messageId,
+				);
 				return { success: true, messageId };
 			} catch (error) {
 				if (error instanceof InvalidPhoneError) {
@@ -32,6 +40,10 @@ export function createMessagesPlugin(service: WhatsAppMessageService) {
 					set.status = 502;
 					return errorEnvelope("MESSAGE_SEND_FAILED", error.message);
 				}
+				if (error instanceof MessageSendUnconfirmedError) {
+					set.status = 504;
+					return errorEnvelope("MESSAGE_SEND_UNCONFIRMED", error.message);
+				}
 				throw error;
 			}
 		},
@@ -39,6 +51,7 @@ export function createMessagesPlugin(service: WhatsAppMessageService) {
 			body: t.Object({
 				phone: t.String(),
 				message: t.String(),
+				messageId: t.Optional(t.String({ pattern: MESSAGE_ID_PATTERN })),
 			}),
 		},
 	);

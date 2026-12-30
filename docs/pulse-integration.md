@@ -150,19 +150,47 @@ Content-Type: application/json
 
 {
   "phone": "5582999999999",
-  "message": "Olá!"
+  "message": "Olá!",
+  "messageId": "3EB0C431A2F1D9E4B7A2F1"
 }
 ```
 
+| Campo       | Obrigatório | Significado |
+|-------------|-------------|-------------|
+| `phone`     | sim         | Número do contato, só dígitos com código do país. |
+| `message`   | sim         | Texto a enviar. |
+| `messageId` | não         | Id que a mensagem terá no WhatsApp, no formato `^3EB0[0-9A-F]{18}$` (22 caracteres). Fora do formato: `400 INVALID_REQUEST` e nada é enviado. Sem o campo (não envie `null`), o gateway gera o id. |
+
 Sucesso (`200`):
 ```json
-{ "success": true, "messageId": "..." }
+{ "success": true, "messageId": "3EB0C431A2F1D9E4B7A2F1" }
 ```
 
 Erros possíveis: `400 INVALID_REQUEST` (telefone mal formatado),
 `401 WHATSAPP_AUTH_REQUIRED` (sessão foi deslogada, precisa reconectar),
 `409 WHATSAPP_NOT_CONNECTED` (não conectado ainda), `502 MESSAGE_SEND_FAILED`
-(WhatsApp recusou o envio). Ver tabela completa na seção 5.
+(certamente não saiu), `504 MESSAGE_SEND_UNCONFIRMED` (não se sabe se saiu).
+Ver tabela completa na seção 5.
+
+#### "Não saiu" ou "não sei se saiu"
+
+- **`MESSAGE_SEND_FAILED`**: a mensagem **certamente não saiu** (número sem
+  WhatsApp, ou falha antes de ser entregue à conexão). Pode reenviar.
+- **`MESSAGE_SEND_UNCONFIRMED`**: a mensagem foi entregue à conexão e **pode ter
+  saído**. Não reenvie automaticamente, pois o contato pode receber duas vezes.
+  Na prática **nenhum eco chega** pelo webhook nesse caso: o gateway só emite o
+  eco quando o envio termina sem erro. A mensagem fica não confirmada para
+  sempre, e o Pulse precisa de um estado para isso. Às vezes ela nem chegou a
+  sair, mas o gateway não tem como distinguir.
+- **Sem resposta** (timeout do Pulse, conexão cortada): trate como não
+  confirmado, nunca como falha. O gateway encerra conexões ociosas em 30
+  segundos e o envio pode continuar depois disso. Se terminar bem, o eco chega
+  pelo webhook com o `messageId` que o Pulse mandou, e é assim que o Pulse
+  reconcilia. Por isso, mande sempre o `messageId`.
+
+Use um `messageId` novo a cada requisição, inclusive em um reenvio manual. O
+gateway não deduplica por `messageId`, e duas requisições simultâneas com o
+mesmo id podem fazer um eco sair com `origin: "phone"`.
 
 **Sem fila, sem intervalo entre mensagens** — o `pulse-wpp` envia
 imediatamente e não implementa nenhum controle de taxa ou concorrência. Isso
@@ -199,7 +227,8 @@ precisa de um alerta pedindo para escanear o QR de novo.
 | `INVALID_REQUEST`            | 400  | Corpo da requisição inválido (ex: telefone mal formatado).    |
 | `WHATSAPP_NOT_CONNECTED`     | 409  | Tentou enviar mensagem sem estar conectado.                   |
 | `WHATSAPP_AUTH_REQUIRED`     | 401  | Sessão foi deslogada (`logged_out`); precisa de novo QR.      |
-| `MESSAGE_SEND_FAILED`        | 502  | WhatsApp recusou/falhou o envio de uma mensagem específica.   |
+| `MESSAGE_SEND_FAILED`        | 502  | O envio falhou e a mensagem certamente não saiu.              |
+| `MESSAGE_SEND_UNCONFIRMED`   | 504  | O envio falhou depois de começar; a mensagem pode ter saído.  |
 | `PROVIDER_UNAVAILABLE`       | 503  | Falha ao conectar/desconectar do provider (transitório).      |
 | `INTERNAL_ERROR`             | 500  | Erro inesperado não mapeado — não deveria acontecer em uso normal. |
 
@@ -207,6 +236,8 @@ precisa de um alerta pedindo para escanear o QR de novo.
 `error.message` (o texto pode mudar sem aviso). `PROVIDER_UNAVAILABLE` e
 `INTERNAL_ERROR` são bons candidatos a retry automático (com backoff); os
 demais são erros de estado/validação e não adianta repetir sem mudar algo.
+Nunca repita `POST /messages` automaticamente após
+`MESSAGE_SEND_UNCONFIRMED`, `INTERNAL_ERROR` ou uma requisição sem resposta.
 
 ---
 
@@ -252,7 +283,7 @@ X-Pulse-Signature: sha256=<hex>
 ```json
 {
   "eventId": "8f0e2c0a-2f0b-4c1e-9a53-0f6b1f0d9a11",
-  "messageId": "3EB0C431A2F1D9E4B7",
+  "messageId": "3EB0C431A2F1D9E4B7A2F1",
   "phone": "5582999999999",
   "direction": "inbound",
   "origin": "phone",
@@ -265,7 +296,7 @@ X-Pulse-Signature: sha256=<hex>
 | Campo       | Tipo             | Significado |
 |-------------|------------------|-------------|
 | `eventId`   | string (UUID)    | Identificador único do evento. |
-| `messageId` | string           | Id da mensagem no WhatsApp. Em envios pela API, é o mesmo `messageId` devolvido por `POST /messages`. |
+| `messageId` | string           | Id da mensagem no WhatsApp. Em envios pela API, é o mesmo `messageId` enviado ou devolvido em `POST /messages`. |
 | `phone`     | string           | Número do **contato** (nunca o do próprio usuário, salvo conversa consigo mesmo), só dígitos com código do país. Pode diferir no 9º dígito do número usado no envio. |
 | `direction` | `inbound` \| `outbound` | `inbound`: o contato enviou. `outbound`: o usuário enviou. |
 | `origin`    | `gatewayApi` \| `phone` | `gatewayApi`: saiu por `POST /messages`. `phone`: todo o resto, inclusive o que o contato envia. |
